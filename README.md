@@ -15,7 +15,28 @@ For **1,000 particles over 500 steps**, the optimized version completed the simu
 
 The optimized version changes both the execution strategy and the physical approximation. It omits distant interactions, so the timing comparison includes the effect of doing less work. To isolate the benefit of threading, compare the serial and OpenMP all-pairs versions with the same initial state.
 
-This repository documents the design and results. The C++ source files and report are outside this repository. The timings are from the original course project.
+These timings come from the original course project. Results vary with hardware, compiler settings and thread count.
+
+## Build and run
+
+Use a Linux or WSL environment with GCC and OpenMP support. The [serial baseline](serial_md.cpp) needs only a C++17 compiler. The [parallel all-pairs version](parallel_md.cpp) and [cell-list version](parallel_md_cutoff.cpp) require OpenMP.
+
+```bash
+git clone https://github.com/sudheer-byte/parallel-computing.git
+cd parallel-computing
+
+g++ -std=c++17 -O3 serial_md.cpp -o serial_md
+g++ -std=c++17 -O3 -fopenmp parallel_md.cpp -o parallel_md
+g++ -std=c++17 -O3 -fopenmp parallel_md_cutoff.cpp -o parallel_md_cutoff
+
+./serial_md 1000 500
+./parallel_md 1000 500 4
+./parallel_md_cutoff 1000 500 4
+```
+
+The first two arguments set particle count and time steps. The last argument on parallel runs sets the thread count. Four threads is an example for comparison. Start with 200 particles and 20 steps for a quick check.
+
+Compare total energy at the same step across the two all-pairs runs. Small differences can arise from floating-point summation order. The cutoff version intentionally changes which forces are included.
 
 ## How the three implementations work
 
