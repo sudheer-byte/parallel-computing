@@ -1,162 +1,53 @@
-# Parallel Molecular Dynamics Particle Simulation
+# Parallel molecular dynamics in C++ and OpenMP
 
-**Course:** Concurrent and Parallel Programming (Spring 2026)  
-**Author:** Sudheer Sunkara  
-**Type:** Individual Final Project
+**Sudheer Sunkara** · Concurrent and Parallel Programming · Spring 2026 · Individual project
 
----
+I built three versions of a 2D Lennard-Jones particle simulator to explore two questions. How can multiple threads update the same particles safely? How much work can we avoid by checking only nearby particles?
 
-##  Project Structure
+## Benchmark
 
-```
-.
-├── serial_md.cpp                                        # Baseline serial implementation
-├── parallel_md.cpp                                      # OpenMP parallel version
-├── parallel_md_cutoff.cpp                               # OpenMP + cell-list optimization
-├── Sudheer_Sunkara Parallel Molecular Dynamics Particle Simulation Report.pdf # Final report
-└── README.md
-```
+For **1,000 particles over 500 steps**, the optimized version completed the simulation in **0.108 seconds**, a **15.27× speedup** over the serial baseline.
 
----
+| Version | Wall time | Interactions evaluated |
+| --- | ---: | --- |
+| Serial baseline | 1.64871 s | All unique particle pairs |
+| OpenMP with cell lists | 0.108 s | Pairs within a 10-unit cutoff |
 
-##  Overview
+The optimized version changes both the execution strategy and the physical approximation. It omits distant interactions, so the timing comparison includes the effect of doing less work. To isolate the benefit of threading, compare the serial and OpenMP all-pairs versions with the same initial state.
 
-This project implements a **2D Molecular Dynamics simulator** using the Lennard-Jones interaction model to study how particles move and interact inside a bounded box — and how parallel programming improves simulation performance.
+This repository documents the design and results. The C++ source files and report are outside this repository. The timings are from the original course project.
 
-Three implementations are provided:
+## How the three implementations work
 
-| Implementation | Description |
-|---|---|
-| `serial_md.cpp` | Baseline serial. Uses Newton's 3rd law for efficient pairwise force computation. Single-threaded. |
-| `parallel_md.cpp` | OpenMP parallelization with thread-private force buffers, dynamic scheduling for forces, static scheduling for particle updates. |
-| `parallel_md_cutoff.cpp` | OpenMP + 8×8 cell-list grid. Only checks particle pairs within the cutoff radius, reducing the force-checking cost from approximately O(N²) toward O(N) for fairly uniform particle distributions. |
+### 1. Serial baseline
 
----
+Each pair contributes equal and opposite forces. Computing each pair once means checking 499,500 pairs per step for 1,000 particles. The serial version updates both particles immediately.
 
-##  Simulation Parameters
+### 2. Parallel force calculation
 
-| Parameter | Value | Description |
-|---|---|---|
-| `BOX_SIZE` | 80.0 | Side length of the 2D simulation box |
-| `DT` | 0.0005 | Time step size |
-| `EPSILON` | 1.0 | Lennard-Jones energy parameter |
-| `MIN_R2` | 0.0001 | Minimum r² to prevent division by zero |
-| `CUTOFF` | 10.0 | Force cutoff radius (cutoff version only) |
-| Particle Mass | 1.0 | Implicit, reduced units |
-| Random Seed | 42 | Fixed for reproducibility across all versions |
+Two threads working on different pairs can still update the same particle. I gave each thread a private force buffer and combined the buffers in a second parallel loop. This avoids locks in the pair loop at the cost of extra memory proportional to the particle count times the thread count.
 
----
+I used dynamic scheduling for the uneven pair workload and static scheduling for particle updates.
 
-##  Build
+### 3. Spatial filtering
 
-> **Requirements:** Linux or WSL, with g++ and OpenMP support recommended
+I divided the 80 × 80 box into an 8 × 8 grid. Each cell is 10 units wide, matching the cutoff radius. A particle only needs candidates in its own cell and adjacent cells. A distance check then excludes pairs beyond the cutoff. Dense clusters can still require many pair checks.
 
-```bash
-# Serial
-g++ -O3 -o serial_md serial_md.cpp
+## Experiment settings
 
-# OpenMP Parallel
-g++ -O3 -fopenmp -o parallel_md parallel_md.cpp
+| Parameter | Value |
+| --- | --- |
+| Particle counts | 200, 500, 1,000, 2,000 |
+| OpenMP threads | 1, 2, 4, 8, 16 |
+| Initialization | Grid positions and pseudorandom velocities, seed 42 |
+| Integration | Euler, time step 0.0005 |
+| Boundaries | Reflective walls |
+| Mass and Lennard-Jones energy parameter | 1 in reduced units |
+| Minimum squared distance | 0.0001 |
+| Diagnostics every 10 steps | Kinetic, potential and total energy, plus reduced temperature |
 
-# OpenMP + Cell-List Cutoff
-g++ -O3 -fopenmp -o parallel_md_cutoff parallel_md_cutoff.cpp
-```
+## Limits and validation
 
----
+Runs with 5,000 or more particles became unstable at the original density and time step. For larger systems, I would test smaller time steps and track energy drift before interpreting performance results.
 
-##  Usage
-
-```bash
-./serial_md          <num_particles> <num_steps>
-./parallel_md        <num_particles> <num_steps> <num_threads>
-./parallel_md_cutoff <num_particles> <num_steps> <num_threads>
-```
-
-**Defaults** (if no arguments given): `num_particles=1000`, `num_steps=100`, `num_threads=4`
-
-**Stable particle counts:** 200, 500, 1000, 2000  
-**Unstable (do not use):** N ≥ 5000 — forces diverge at current timestep/density settings.
-
-### Example Runs
-
-```bash
-
-# Serial — vary particles
-./serial_md 200 500
-./serial_md 500 500
-./serial_md 1000 500
-./serial_md 2000 500
-
-# Parallel — vary threads (N=1000)
-./parallel_md 1000 500 1
-./parallel_md 1000 500 2
-./parallel_md 1000 500 4
-./parallel_md 1000 500 8
-./parallel_md 1000 500 16
-
-# Cell-list cutoff — vary threads (N=1000)
-./parallel_md_cutoff 1000 500 1
-./parallel_md_cutoff 1000 500 2
-./parallel_md_cutoff 1000 500 4
-./parallel_md_cutoff 1000 500 8
-./parallel_md_cutoff 1000 500 16
-
-# Parallel — vary particles (4 threads)
-./parallel_md 200  500 4
-./parallel_md 500  500 4
-./parallel_md 1000 500 4
-./parallel_md 2000 500 4
-```
-
-
-##  Output Format
-
-Every 10 simulation steps:
-```
-Step <N>  Kinetic Energy=<KE>  Potential Energy=<PE>  Total Energy=<KE+PE>  Temperature (reduced)=<T>
-```
-
-At the end of each run:
-```
-Total wall time: <seconds>
-Threads used: <N>
-```
-
----
-
-##  Physical Model
-
-**Force:** Lennard-Jones pairwise interaction
-```
-F = 24 × ε × (2·r⁻¹² − r⁻⁶) / r²
-```
-
-**Integration:** Euler integration with fixed time step `DT = 0.0005`
-
-**Boundaries:** Reflective walls (particles bounce)
-
-**Energy tracking:**
-- Kinetic Energy = `0.5 × mass × v²` (summed over all particles)
-- Potential Energy = `4 × ε × (r⁻¹² − r⁻⁶)` (summed over pairs)
-- Temperature = `KE / N` (reduced units, not Kelvin)
-
-**Initialization:** Grid-based positions to prevent overlap; random velocities via Mersenne Twister (`seed=42`)
-
----
-
-## Race Condition Solution
-
-Newton's 3rd law requires updating **two particles per pair interaction**, which causes data races in naive parallel implementations.
-
-**Solution:** Each OpenMP thread writes forces into its own **private buffer**. After the parallel loop, buffers are summed into the main force array via a second parallel reduction loop — no locks, no atomics, no races.
-
----
-
-## Known Limitations
-
-- 2D simulation only
-- Euler integration (not Velocity-Verlet)
-- No periodic boundary conditions (reflective walls only)
-- Temperature in reduced units (not physical Kelvin)
-- Cutoff version uses a fixed 8×8 cell grid regardless of N
-- N ≥ 5000 is numerically unstable at current settings — reduce `DT` or increase `BOX_SIZE` for larger systems
+For a repeat benchmark, I would report the CPU, compiler flags, thread count and median of repeated runs. I would also compare the cell-list implementation against a serial reference using the same cutoff to separate numerical differences from parallelization errors.
